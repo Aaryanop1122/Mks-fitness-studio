@@ -285,13 +285,17 @@
   .nav-links {
     display: none;
     align-items: center;
-    gap: 24px;
+    gap: 18px;
+  }
+  @media (min-width: 1200px) {
+    .nav-links { gap: 24px; }
   }
   .nav-links a {
     font-size: 13px;
-    letter-spacing: 0.03em;
+    letter-spacing: 0.02em;
     color: var(--muted);
     font-weight: 400;
+    white-space: nowrap;
     transition: color 0.2s ease;
   }
   .nav-links a:hover { color: var(--gold-hi); }
@@ -316,18 +320,24 @@
   .mobile-drawer {
     position: fixed;
     inset: 0;
-    z-index: 200;
-    background: rgba(3, 3, 6, 0.96);
+    z-index: 450;
+    background: rgba(3, 3, 6, 0.97);
     backdrop-filter: blur(22px);
+    -webkit-backdrop-filter: blur(22px);
     display: flex;
     flex-direction: column;
     justify-content: center;
     align-items: center;
-    gap: 22px;
+    gap: 18px;
+    padding: 68px 24px 36px;
+    overflow-y: auto;
     opacity: 0;
     pointer-events: none;
     transition: opacity 0.25s ease;
   }
+  body.drawer-open { overflow: hidden; }
+  body.drawer-open .page-shell { z-index: 450; }
+  body.drawer-open .mobile-dock { opacity: 0; pointer-events: none; }
   .mobile-drawer.open { opacity: 1; pointer-events: auto; }
   .mobile-drawer a {
     font-family: var(--font-display);
@@ -3221,9 +3231,19 @@ const header = document.getElementById('siteHeader');
 window.addEventListener('scroll', () => header.classList.toggle('scrolled', window.scrollY > 30), { passive: true });
 
 const drawer = document.getElementById('mobileDrawer');
-document.getElementById('menuOpen').addEventListener('click', () => { drawer.classList.add('open'); drawer.setAttribute('aria-hidden', 'false'); });
-document.getElementById('menuClose').addEventListener('click', () => { drawer.classList.remove('open'); drawer.setAttribute('aria-hidden', 'true'); });
-drawer.querySelectorAll('a, button').forEach((el) => el.addEventListener('click', () => { drawer.classList.remove('open'); drawer.setAttribute('aria-hidden', 'true'); }));
+function openDrawer() {
+  drawer.classList.add('open');
+  drawer.setAttribute('aria-hidden', 'false');
+  document.body.classList.add('drawer-open');
+}
+function closeDrawer() {
+  drawer.classList.remove('open');
+  drawer.setAttribute('aria-hidden', 'true');
+  document.body.classList.remove('drawer-open');
+}
+document.getElementById('menuOpen').addEventListener('click', openDrawer);
+document.getElementById('menuClose').addEventListener('click', closeDrawer);
+drawer.querySelectorAll('a, button').forEach((el) => el.addEventListener('click', closeDrawer));
 
 const observer = new IntersectionObserver((entries) => {
   entries.forEach((en) => {
@@ -3479,10 +3499,20 @@ document.getElementById('tripJoinForm').addEventListener('submit', async (e) => 
 
 /* ---------------- JOINING & NO-UTR CHECKOUT MODAL ---------------- */
 const state = { planId: '1m', batchId: 'mon-sat-0700', details: {}, lastRefCode: '' };
+function nextOpenDayIso() {
+  const d = new Date();
+  d.setHours(0, 0, 0, 0);
+  d.setDate(d.getDate() + 1);
+  if (d.getDay() === 0) d.setDate(d.getDate() + 1); // Skip Sunday (closed)
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
 const todayIso = new Date().toISOString().slice(0, 10);
 const custStartEl = document.getElementById('custStart');
 custStartEl.min = todayIso;
-custStartEl.value = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+custStartEl.value = nextOpenDayIso();
 
 function updateCheckoutSummaries() {
   const plan = STUDIO_CONFIG.PLANS[state.planId];
@@ -3687,15 +3717,14 @@ document.getElementById('copyRefBtn').addEventListener('click', async () => {
   setTimeout(() => { btn.textContent = 'Copy Reference ID'; }, 2200);
 });
 
-window.addEventListener('keydown', (e) => {
+document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
   ['joinModal', 'portalModal', 'tripModal', 'ownerModal'].forEach((id) => {
     const m = document.getElementById(id);
     if (m && m.classList.contains('open')) closeModal(id);
   });
-  const dr = document.getElementById('mobileDrawer');
-  if (dr && dr.classList.contains('open')) { dr.classList.remove('open'); dr.setAttribute('aria-hidden', 'true'); }
-});
+  if (drawer && drawer.classList.contains('open')) closeDrawer();
+}, true);
 
 function addMonthsIso(iso, months) {
   const p = iso.split('-').map(Number);
@@ -3738,7 +3767,12 @@ document.getElementById('submitRegBtn').addEventListener('click', async () => {
   try {
     if (isLiveSupabase()) {
       const { data, error } = await sb.from('memberships').insert(record).select().single();
-      if (error) return showErr(err, error.message);
+      if (error) {
+        const msg = /schema cache|relation.*does not exist/i.test(error.message || '')
+          ? 'Online registration is temporarily unavailable while studio setup finishes. Please call ' + STUDIO_CONFIG.PHONE + ' to register.'
+          : error.message;
+        return showErr(err, msg);
+      }
       // Fire owner notification Edge Function (non-blocking)
       sb.functions.invoke('notify-and-remind', { body: { type: 'new_payment', membership_id: data.id } }).catch(() => {});
       showStatus(refCode, plan.name, plan.price, batch.label, state.details.startDate, false);
